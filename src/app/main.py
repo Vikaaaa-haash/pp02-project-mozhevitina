@@ -1,6 +1,8 @@
 # Изменения для ветки feature/new-design
 import sys
 import os
+import shutil
+import uuid
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src', 'logic')) 
 import logging
 from PySide6.QtWidgets import (
@@ -15,6 +17,8 @@ from PySide6.QtWidgets import QGraphicsOpacityEffect
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtCore import Qt
 from database import Database
+from PySide6.QtWidgets import QFileDialog
+from PySide6.QtCore import QStandardPaths
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'logic'))
 from discount import calculate_price
 # Константы для расчетов
@@ -213,72 +217,133 @@ class ProductDialog(QDialog):
         super().__init__(parent)
         self.product = product
         self.setWindowTitle("Карточка товара")
-        self.resize(600, 500) 
+        self.resize(800, 600)
+        self.setStyleSheet("background-color: #f4f6f8;") 
         
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
         
-        # 1. Название и категория
-        name_label = QLabel(f"<b>{product[4]}</b>") # Название 
-        name_label.setStyleSheet("font-size: 20px;")
-        layout.addWidget(name_label)
+        # --- БЛОК 1: Название и основная инфа ---
+        title = QLabel(f"<b>{product[2]} | {product[4]}</b>") # Производство | Название
+        title.setStyleSheet("font-size: 20px; color: #333; background: transparent;")
+        layout.addWidget(title)
         
-        cat_label = QLabel(f"Категория: {product[1]}")
-        layout.addWidget(cat_label)
+        info_text = QLabel(f"<b>Категория:</b> {product[1]}<br><br><b>В наличии:</b> {product[9]} шт.<br><br><b>Цена:</b> {product[8]} ₽")
+        info_text.setStyleSheet("font-size: 14px; color: #333; background: transparent;")
+        layout.addWidget(info_text)
         
-        # 2. Картинка и основная информация 
+        # --- БЛОК 2: Картинка и описание ---
         middle_layout = QHBoxLayout()
         
-        # Картинка
-        img_label = QLabel()
-        img_label.setFixedSize(150, 150)
+        # Картинка 
+        self.img_label = QLabel()
+        self.img_label.setFixedSize(200, 200)
         
-        img_name = product[3] if len(product) > 6 else None
-        
-        img_path = f"resources/{img_name}" if img_name else ""
-        
+        img_path = f"resources/{product[3]}" if product[3] else ""
         pixmap = QPixmap(img_path)
-        if not pixmap.isNull():
-            img_label.setPixmap(pixmap.scaled(150, 150, Qt.KeepAspectRatio))
-        else:
-            img_label.setText("Нет фото")
-            img_label.setStyleSheet("background: #eee;")
-        middle_layout.addWidget(img_label)
         
-        # Текст (цена, наличие, описание)
-        info_layout = QVBoxLayout()
-        info_layout.addWidget(QLabel(f"<b>Цена:</b> {product[8]} ₽"))
-        info_layout.addWidget(QLabel(f"<b>В наличии:</b> {product[9]} шт."))
-        info_layout.addWidget(QLabel(f"<b>Состав:</b> {product[7]}"))
-        info_layout.addWidget(QLabel(f"<b>Описание:</b> {product[6]}")) 
-        middle_layout.addLayout(info_layout)
+        if not pixmap.isNull():
+            self.img_label.setPixmap(pixmap.scaled(200, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.img_label.setText("Нет фото")
+            self.img_label.setAlignment(Qt.AlignCenter)
+            
+
+        middle_layout.addWidget(self.img_label)
+
+        # Описание и состав
+        desc_layout = QVBoxLayout()
+        desc_layout.addWidget(QLabel(f"<b>Описание:</b><br>{product[6]}"))
+        desc_layout.addWidget(QLabel(f"<b>Состав:</b><br>{product[7]}"))
+        middle_layout.addLayout(desc_layout)
         
         layout.addLayout(middle_layout)
         
-        # 3. Выбор количества
-        layout.addWidget(QLabel("Количество:"))
-        # Выбор размера (QComboBox)
-        layout.addWidget(QLabel("Размер:"))
+        # --- БЛОК 3: Выбор варианта  ---
+        layout.addWidget(QLabel("<b>Выберите вариант:</b>"))
         self.size_combo = QComboBox()
-        self.size_combo.addItems(["Размер 16", "Размер 17", "Размер 18"])
+        self.size_combo.addItems(["Стандарт", "Размер 16", "Размер 17", "Размер 18"]) # Пока просто для вида
         layout.addWidget(self.size_combo)
+        
+        # --- БЛОК 4: Количество ---
+        layout.addWidget(QLabel("<b>Количество:</b>"))
         self.qty_spin = QSpinBox()
         self.qty_spin.setRange(1, int(product[9]) if product[9] > 0 else 1)
+        self.qty_spin.setStyleSheet("padding: 5px; font-size: 14px;")
         layout.addWidget(self.qty_spin)
         
-        # 4. Кнопки
-        btn_layout = QHBoxLayout()
-        self.add_btn = QPushButton("В корзину")
-        if product[9] == 0: # Если остаток 0
-            self.add_btn.setEnabled(False)
-            self.add_btn.setText("Нет в наличии")
-        self.add_btn.clicked.connect(self.accept) # Закрывает окно с подтверждением
+        # --- БЛОК 5: Кнопки ---
+        btn_layout = QVBoxLayout()
+        
+        # Кнопка "Загрузить изображение"
+        self.add_btn = QPushButton("Загрузить изображение")
+        self.add_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #cccccc;
+                color: #333333;
+                font-weight: bold;
+                padding: 10px;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #b3b3b3;
+            }
+        """)
+        self.add_btn.clicked.connect(self.load_image)
         btn_layout.addWidget(self.add_btn)
         
+        # Кнопка "Закрыть" 
         self.close_btn = QPushButton("Закрыть")
-        self.close_btn.clicked.connect(self.reject) # Закрывает без действия
+        self.close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #70B2AF;
+                color: white;
+                font-weight: bold;
+                padding: 10px;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #5a9c99;
+            }
+        """)
+        self.close_btn.clicked.connect(self.reject)
         btn_layout.addWidget(self.close_btn)
         
         layout.addLayout(btn_layout)
+
+    def load_image(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Выберите изображение", "", "Images (*.png *.jpg *.jpeg)"
+        )
+        if not file_path:
+            return
+
+        # Проверка, что это картинка
+        if QPixmap(file_path).isNull():
+            QMessageBox.warning(self, "Ошибка", "Файл не является изображением")
+            return
+
+        # Копируем в папку resources
+        target_name = f"user_{uuid.uuid4().hex[:6]}{file_path[-4:]}"
+        target_path = os.path.join("resources", target_name)
+        
+        try:
+            shutil.copy2(file_path, target_path)
+            
+            # Обновляем БД
+            conn = self.parent().db.get_connection()
+            cursor = conn.cursor()
+            cursor.execute("UPDATE products SET image = %s WHERE id = %s", (target_name, self.product[0]))
+            conn.commit()
+            cursor.close()
+            self.parent().db.release_connection(conn)
+            
+            # Обновляем картинку на экране
+            self.img_label.setPixmap(QPixmap(target_path).scaled(150, 150, Qt.KeepAspectRatio))
+            QMessageBox.information(self, "Успех", "Изображение обновлено!")
+            
+        except Exception as e:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить: {e}")
 
     def get_data(self):
         return self.qty_spin.value()
