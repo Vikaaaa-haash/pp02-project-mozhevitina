@@ -207,7 +207,11 @@ def create_card(product, main_window):
         card.setStyleSheet(card.styleSheet() + " opacity: 0.7;") 
 
     # Клик по карточке открывает диалог
-    card.mousePressEvent = lambda event: main_window.open_product_dialog(product)
+    def on_card_click(event):
+        if event.button() == Qt.LeftButton:
+            main_window.open_product_dialog(product)
+    
+    card.mousePressEvent = on_card_click
 
     return card
 
@@ -274,6 +278,23 @@ class ProductDialog(QDialog):
         
         # --- БЛОК 5: Кнопки ---
         btn_layout = QVBoxLayout()
+
+        # --- Кнопка "В корзину" ---
+        self.cart_btn = QPushButton("В корзину")
+        self.cart_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #5cb85c;
+                color: white;
+                font-weight: bold;
+                padding: 10px;
+                border-radius: 5px;
+            }
+            QPushButton:hover {
+                background-color: #4cae4c;
+            }
+        """)
+        self.cart_btn.clicked.connect(self.add_to_cart)
+        btn_layout.addWidget(self.cart_btn)
         
         # Кнопка "Загрузить изображение"
         self.add_btn = QPushButton("Загрузить изображение")
@@ -310,6 +331,18 @@ class ProductDialog(QDialog):
         btn_layout.addWidget(self.close_btn)
         
         layout.addLayout(btn_layout)
+
+    def add_to_cart(self):
+        qty = self.qty_spin.value()
+        name = self.product[4]
+        price = self.product[8]
+        product_id = self.product[0]
+        
+        # Вызываем главное окно ОДИН раз
+        self.parent().add_to_cart(name, qty, price, product_id)
+
+        # Закрываем карточку
+        self.accept()
 
     def load_image(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -349,7 +382,7 @@ class ProductDialog(QDialog):
         return self.qty_spin.value()
 
 class MainWindow(QMainWindow):
-    def __init__(self, role_id=None, full_name=None):
+    def __init__(self, role_id=None, full_name=None, user_id=None):
         super().__init__()
         self.setStyleSheet("""
             QMainWindow {
@@ -359,6 +392,7 @@ class MainWindow(QMainWindow):
         """)
         self.role_id = role_id
         self.full_name = full_name
+        self.user_id = user_id
         self.db = Database()
         
         self.setWindowTitle("Ювелирный — Каталог")
@@ -408,7 +442,7 @@ class MainWindow(QMainWindow):
         self.admin_button = QPushButton("Админ-панель")
         
         # Привязка кнопок к действиям
-        self.order_button.clicked.connect(lambda: self.switch_page(3))  # Оформить заказ -> Корзина
+        self.order_button.clicked.connect(lambda: self.switch_page(3))
         self.manager_button.clicked.connect(lambda: self.switch_page(1)) # Заказы -> Страница заказов
         self.admin_button.clicked.connect(lambda: self.switch_page(1))   # Админ-панель -> Туда же
 
@@ -486,7 +520,7 @@ class MainWindow(QMainWindow):
         catalog_page_layout = QVBoxLayout()
         catalog_page_layout.setContentsMargins(0, 0, 0, 0)
         
-        #  старый каталог 
+    
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         catalog_container = QWidget()
@@ -510,14 +544,35 @@ class MainWindow(QMainWindow):
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page) # Индекс 1
 
+        # Страница 2: Карточка товара 
+        self.product_page = QWidget()
+        product_layout = QVBoxLayout()
+        product_layout.addWidget(QLabel("Страница товара (в разработке)"))
+        self.product_page.setLayout(product_layout)
+        self.stacked_widget.addWidget(self.product_page) # Индекс 2
+
 
         # Страница 3: Корзина
         self.cart_page = QWidget()
         cart_layout = QVBoxLayout()
+        # Таблица корзины
         self.cart_table = QTableWidget()
-        self.cart_table.setColumnCount(4)
-        self.cart_table.setHorizontalHeaderLabels(["Товар", "Кол-во", "Цена", "Сумма"])
+        self.cart_table.setColumnCount(5)
+        self.cart_table.setHorizontalHeaderLabels(["Наименование", "Количество", "Цена", "Сумма", "ID"])
+        self.cart_table.setColumnHidden(4, True) 
+        self.cart_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         cart_layout.addWidget(self.cart_table)
+
+        # Надпись для Итого
+        self.total_label = QLabel("Итого: 0 ₽")
+        self.total_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #333; margin-top: 10px;")
+        cart_layout.addWidget(self.total_label)
+
+        # Кнопка Удалить
+        self.remove_btn = QPushButton("Удалить выбранный товар")
+        self.remove_btn.setStyleSheet("background-color: #FF8080; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+        self.remove_btn.clicked.connect(self.remove_from_cart)
+        cart_layout.addWidget(self.remove_btn)
         
         self.checkout_btn = QPushButton("Оформить заказ")
         self.checkout_btn.clicked.connect(self.checkout)
@@ -619,22 +674,55 @@ class MainWindow(QMainWindow):
             print(f"Ошибка загрузки заказов: {e}")
 
     def open_product_dialog(self, product):
-            dialog = ProductDialog(product, self)
-            if dialog.exec():
-              qty = dialog.get_data()
-              self.add_to_cart(product, qty)
+        dialog = ProductDialog(product, self)
+        dialog.exec() 
+        self.load_products() 
+        
+    def add_to_cart(self, name, quantity, price, product_id):
+        # Проверяем, есть ли уже такой товар в корзине
+        for row in range(self.cart_table.rowCount()):
+            if self.cart_table.item(row, 4).text() == str(product_id): # Сравниваем ID
+                # Если есть, увеличиваем количество
+                current_qty = int(self.cart_table.item(row, 1).text())
+                new_qty = current_qty + quantity
+                self.cart_table.setItem(row, 1, QTableWidgetItem(str(new_qty)))
+                self.cart_table.setItem(row, 3, QTableWidgetItem(str(new_qty * price)))
+                self.update_total()
+                return 
 
-    def add_to_cart(self, product, qty):
-        # Добавляем товар в таблицу корзины
+        # Если товара нет, добавляем новую строку
         row = self.cart_table.rowCount()
         self.cart_table.insertRow(row)
-        self.cart_table.setItem(row, 0, QTableWidgetItem(product[4]))
-        self.cart_table.setItem(row, 1, QTableWidgetItem(str(qty)))
-        self.cart_table.setItem(row, 2, QTableWidgetItem(str(product[8])))
-        self.cart_table.setItem(row, 3, QTableWidgetItem(str(int(product[8]) * qty)))
-        
-        # Переключаемся на корзину
-        self.switch_page(3)
+        self.cart_table.setItem(row, 0, QTableWidgetItem(name))
+        self.cart_table.setItem(row, 1, QTableWidgetItem(str(quantity)))
+        self.cart_table.setItem(row, 2, QTableWidgetItem(str(price)))
+        self.cart_table.setItem(row, 3, QTableWidgetItem(str(quantity * price)))
+        self.cart_table.setItem(row, 4, QTableWidgetItem(str(product_id)))
+        self.update_total()
+
+        QMessageBox.information(self, "Успех", f"Товар '{name}' добавлен в корзину!")
+
+    def remove_from_cart(self):
+        # Получаем номер выделенной строки
+        row = self.cart_table.currentRow()
+        if row >= 0:
+            self.cart_table.removeRow(row) # Удаляем строку
+            self.update_total() # Обновляем сумму (если удалили всё, станет 0)
+
+    def update_total(self):
+        total = 0
+        for row in range(self.cart_table.rowCount()):
+            total += float(self.cart_table.item(row, 3).text())
+        if self.cart_table.rowCount() == 0:
+            self.total_label.setText("Итого: 0 ₽")
+        else:
+            self.total_label.setText(f"Итого: {total} ₽")
+
+    def remove_from_cart(self):
+        row = self.cart_table.currentRow()
+        if row >= 0:
+            self.cart_table.removeRow(row)
+            self.update_total()
 
     def checkout(self):
         if self.cart_table.rowCount() == 0:
