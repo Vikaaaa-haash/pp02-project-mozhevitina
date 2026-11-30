@@ -153,7 +153,7 @@ def create_card(product, main_window):
 
     # 3. ИТОГОВАЯ ЦЕНА
     if discount_percent > 0:
-        new_price_label = QLabel(f"<nobr>{int(new_price)} ₽ <span style='color: #2E8B57; font-size: 14px;'>(-{discount_percent}%)</span></nobr>")
+        new_price_label = QLabel(f"{int(new_price)} ₽")
     else:
         new_price_label = QLabel(f"{int(new_price)} ₽")
         
@@ -212,30 +212,65 @@ class ProductDialog(QDialog):
     def __init__(self, product, parent=None):
         super().__init__(parent)
         self.product = product
-        self.setWindowTitle(f"Карточка товара — {product[4]}")
-        self.resize(400, 300)
+        self.setWindowTitle("Карточка товара")
+        self.resize(600, 500) 
         
-        layout = QVBoxLayout()
+        layout = QVBoxLayout(self)
         
-        # Информация о товаре
-        layout.addWidget(QLabel(f"<b>{product[4]}</b>"))
-        layout.addWidget(QLabel(f"Категория: {product[1]}"))
-        layout.addWidget(QLabel(f"Состав: {product[7]}"))
-        layout.addWidget(QLabel(f"Цена: {product[8]} ₽"))
-        layout.addWidget(QLabel(f"В наличии: {product[9]} шт."))
+        # 1. Название и категория
+        name_label = QLabel(f"<b>{product[4]}</b>") # Название 
+        name_label.setStyleSheet("font-size: 20px;")
+        layout.addWidget(name_label)
         
-        # Выбор количества
+        cat_label = QLabel(f"Категория: {product[1]}")
+        layout.addWidget(cat_label)
+        
+        # 2. Картинка и основная информация 
+        middle_layout = QHBoxLayout()
+        
+        # Картинка
+        img_label = QLabel()
+        img_label.setFixedSize(150, 150)
+        
+        img_name = product[3] if len(product) > 6 else None
+        
+        img_path = f"resources/{img_name}" if img_name else ""
+        
+        pixmap = QPixmap(img_path)
+        if not pixmap.isNull():
+            img_label.setPixmap(pixmap.scaled(150, 150, Qt.KeepAspectRatio))
+        else:
+            img_label.setText("Нет фото")
+            img_label.setStyleSheet("background: #eee;")
+        middle_layout.addWidget(img_label)
+        
+        # Текст (цена, наличие, описание)
+        info_layout = QVBoxLayout()
+        info_layout.addWidget(QLabel(f"<b>Цена:</b> {product[8]} ₽"))
+        info_layout.addWidget(QLabel(f"<b>В наличии:</b> {product[9]} шт."))
+        info_layout.addWidget(QLabel(f"<b>Состав:</b> {product[7]}"))
+        info_layout.addWidget(QLabel(f"<b>Описание:</b> {product[6]}")) 
+        middle_layout.addLayout(info_layout)
+        
+        layout.addLayout(middle_layout)
+        
+        # 3. Выбор количества
         layout.addWidget(QLabel("Количество:"))
         self.qty_spin = QSpinBox()
         self.qty_spin.setRange(1, int(product[9]) if product[9] > 0 else 1)
         layout.addWidget(self.qty_spin)
         
-        # Кнопка "Добавить в корзину"
-        self.add_btn = QPushButton("Добавить в корзину")
-        self.add_btn.clicked.connect(self.accept)
-        layout.addWidget(self.add_btn)
+        # 4. Кнопки
+        btn_layout = QHBoxLayout()
+        self.add_btn = QPushButton("В корзину")
+        self.add_btn.clicked.connect(self.accept) # Закрывает окно с подтверждением
+        btn_layout.addWidget(self.add_btn)
         
-        self.setLayout(layout)
+        self.close_btn = QPushButton("Закрыть")
+        self.close_btn.clicked.connect(self.reject) # Закрывает без действия
+        btn_layout.addWidget(self.close_btn)
+        
+        layout.addLayout(btn_layout)
 
     def get_data(self):
         return self.qty_spin.value()
