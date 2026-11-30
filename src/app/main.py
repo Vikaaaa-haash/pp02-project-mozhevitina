@@ -256,6 +256,11 @@ class ProductDialog(QDialog):
         
         # 3. Выбор количества
         layout.addWidget(QLabel("Количество:"))
+        # Выбор размера (QComboBox)
+        layout.addWidget(QLabel("Размер:"))
+        self.size_combo = QComboBox()
+        self.size_combo.addItems(["Размер 16", "Размер 17", "Размер 18"])
+        layout.addWidget(self.size_combo)
         self.qty_spin = QSpinBox()
         self.qty_spin.setRange(1, int(product[9]) if product[9] > 0 else 1)
         layout.addWidget(self.qty_spin)
@@ -263,6 +268,9 @@ class ProductDialog(QDialog):
         # 4. Кнопки
         btn_layout = QHBoxLayout()
         self.add_btn = QPushButton("В корзину")
+        if product[9] == 0: # Если остаток 0
+            self.add_btn.setEnabled(False)
+            self.add_btn.setText("Нет в наличии")
         self.add_btn.clicked.connect(self.accept) # Закрывает окно с подтверждением
         btn_layout.addWidget(self.add_btn)
         
