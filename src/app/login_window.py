@@ -110,7 +110,8 @@ class LoginWindow(QWidget):
 
 
     def login_as_guest(self):
+        # Для гостя роль и ФИО не нужны 
         from main import MainWindow
-        self.main_window = MainWindow(role_id=self.role_id, full_name=self.full_name, user_id=self.user_id)
+        self.main_window = MainWindow(role_id=None, full_name=None, user_id=None)
         self.main_window.show()
         self.close()
