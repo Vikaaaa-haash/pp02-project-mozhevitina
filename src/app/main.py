@@ -3,6 +3,7 @@ import sys
 import os
 import shutil
 import uuid
+import psycopg2
 sys.path.append(os.path.join(os.path.dirname(__file__), 'src', 'logic')) 
 import logging
 from PySide6.QtWidgets import (
@@ -295,6 +296,13 @@ class ProductDialog(QDialog):
         """)
         self.cart_btn.clicked.connect(self.add_to_cart)
         btn_layout.addWidget(self.cart_btn)
+
+        # Кнопка "Удалить" (только для администратора)
+        if self.parent().role == "Администратор":
+            self.delete_btn = QPushButton("Удалить товар")
+            self.delete_btn.setStyleSheet("background-color: #FF8080; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+            self.delete_btn.clicked.connect(self.delete_product)
+            layout.addWidget(self.delete_btn)
         
         # Кнопка "Загрузить изображение"
         self.add_btn = QPushButton("Загрузить изображение")
@@ -331,6 +339,39 @@ class ProductDialog(QDialog):
         btn_layout.addWidget(self.close_btn)
         
         layout.addLayout(btn_layout)
+
+    def delete_product(self):
+        reply = QMessageBox.question(
+            self, "Удаление", 
+            "Вы уверены, что хотите удалить этот товар?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        conn = self.parent().db.get_connection()
+        cursor = conn.cursor()
+        try:
+            # Удаляем остатки со склада
+            cursor.execute("DELETE FROM stock_items WHERE product_id = %s", (self.product[0],))
+            # Удаляем сам товар
+            cursor.execute("DELETE FROM products WHERE id = %s", (self.product[0],))
+            
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Товар удалён!")
+            self.parent().load_products()
+            self.accept()
+            
+        except psycopg2.errors.ForeignKeyViolation:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", "Товар нельзя удалить: он есть в заказах")
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении: {e}")
+
+        finally:
+            cursor.close()
+            self.parent().db.release_connection(conn)
 
     def add_to_cart(self):
         qty = self.qty_spin.value()
@@ -391,6 +432,7 @@ class MainWindow(QMainWindow):
             }
         """)
         self.role_id = role_id
+        self.role = role_id  
         self.full_name = full_name
         self.user_id = user_id
         self.cart = []
