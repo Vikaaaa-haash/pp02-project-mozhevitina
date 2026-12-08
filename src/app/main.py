@@ -937,6 +937,11 @@ class MainWindow(QMainWindow):
         self.edit_order_btn.clicked.connect(self.open_edit_order)
         orders_layout.addWidget(self.edit_order_btn)
 
+        # Кнопка удаления заказа (только для администратора)
+        self.delete_order_btn = QPushButton("Удалить заказ")
+        self.delete_order_btn.clicked.connect(self.delete_order)
+        orders_layout.addWidget(self.delete_order_btn)
+
 
         # Кнопка добавления заказа
         self.add_order_btn = QPushButton("Добавить заказ")
@@ -1035,6 +1040,11 @@ class MainWindow(QMainWindow):
         else:
             self.edit_order_btn.hide()
 
+        if self.role_id == "Администратор":
+            self.delete_order_btn.show()
+        else:
+            self.delete_order_btn.hide()
+
     def load_products(self):
         """
         Загружает товары из базы данных и отрисовывает карточки в каталоге.
@@ -1126,6 +1136,43 @@ class MainWindow(QMainWindow):
         
         dialog = EditOrderDialog(self.db, order_id, self)
         dialog.exec()
+
+    def delete_order(self):
+        row = self.orders_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Ошибка", "Выберите заказ")
+            return
+        
+        # Берем ID из скрытой 5-й колонки
+        order_id = int(self.orders_table.item(row, 4).text())
+        
+        # Подтверждение
+        reply = QMessageBox.question(
+            self, "Удаление", 
+            "Вы уверены, что хотите удалить заказ?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+        
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        try:
+            # 1. Сначала удаляем состав заказа
+            cursor.execute("DELETE FROM order_items WHERE order_id = %s", (order_id,))
+            # 2. Потом сам заказ
+            cursor.execute("DELETE FROM orders WHERE order_id = %s", (order_id,))
+            
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Заказ удалён!")
+            self.load_orders() # Обновляем список
+            
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении: {e}")
+        finally:
+            cursor.close()
+            self.db.release_connection(conn)
 
     def open_add_order(self):
         dialog = AddOrderDialog(self.db, self)
