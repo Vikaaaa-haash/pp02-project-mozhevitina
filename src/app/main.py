@@ -450,6 +450,7 @@ class AddOrderDialog(QDialog):
         layout.addWidget(QLabel("Статус:"))
         self.status_combo = QComboBox()
         self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
+        self.status_combo.setCurrentIndex(0)
         layout.addWidget(self.status_combo)
 
         self.btn_create = QPushButton("Создать заказ")
@@ -470,7 +471,7 @@ class AddOrderDialog(QDialog):
         self.products_table.cellClicked.connect(self.select_product)
         layout.addWidget(self.products_table)
 
-        # Выбор размера (если у товара есть варианты)
+        # Выбор размера 
         layout.addWidget(QLabel("Размер:"))
         self.size_combo = QComboBox()
         self.size_combo.addItems(["Стандарт", "Размер 16", "Размер 17", "Размер 18"]) 
@@ -549,12 +550,12 @@ class AddOrderDialog(QDialog):
             self.selected_price = p[1]
             self.qty_spin.setMaximum(int(p[2]) if p[2] > 0 else 1)
             
-            # Загружаем размеры для этого товара 
+            # Загружаем размеры
             self.size_combo.clear()
             cursor.execute("""
                 SELECT DISTINCT v.name 
                 FROM stock_items s
-                JOIN product_variants v ON s.variant_id = v.variant_id
+                JOIN product_variation v ON s.variation_id = v.variation_id
                 WHERE s.product_id = %s
             """, (self.selected_product_id,))
             variants = cursor.fetchall()
@@ -912,15 +913,15 @@ class MainWindow(QMainWindow):
     def load_orders(self):
         conn = self.db.get_connection()
         cursor = conn.cursor()
-        
         cursor.execute("""
             SELECT o.order_id, o.order_date, 
                    CONCAT_WS(' ', u.last_name, u.first_name, u.middle_name) AS full_name,
-                   COALESCE(SUM(oi.quantity * oi.price), 0) AS total
+                   COALESCE(SUM(oi.quantity * oi.price), 0) AS total,
+                   o.status
             FROM orders o
             LEFT JOIN users u ON o.user_id = u.id
             LEFT JOIN order_items oi ON o.order_id = oi.order_id
-            GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name
+            GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name, o.status
             ORDER BY o.order_date DESC
         """)
         orders = cursor.fetchall()
@@ -932,8 +933,7 @@ class MainWindow(QMainWindow):
             self.orders_table.setItem(row, 0, QTableWidgetItem(str(order[1]))) # Дата
             self.orders_table.setItem(row, 1, QTableWidgetItem(order[2] or "Неизвестно")) # ФИО
             self.orders_table.setItem(row, 2, QTableWidgetItem(str(order[3]))) # Сумма
-            self.orders_table.setItem(row, 3, QTableWidgetItem("Новый")) # Статус
-            self.orders_table.setItem(row, 4, QTableWidgetItem(str(order[0]))) # ID (скрытая)
+            self.orders_table.setItem(row, 3, QTableWidgetItem(order[4] or "Новый")) # СТАТУС
 
     def open_add_order(self):
         dialog = AddOrderDialog(self.db, self)
