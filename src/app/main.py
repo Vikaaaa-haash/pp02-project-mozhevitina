@@ -393,6 +393,7 @@ class MainWindow(QMainWindow):
         self.role_id = role_id
         self.full_name = full_name
         self.user_id = user_id
+        self.cart = []
         self.db = Database()
         
         self.setWindowTitle("Ювелирный — Каталог")
@@ -692,6 +693,7 @@ class MainWindow(QMainWindow):
         self.load_products() 
         
     def add_to_cart(self, name, quantity, price, product_id):
+        self.cart.append({"name": name, "qty": quantity, "price": price, "id": product_id})
         # Проверяем, есть ли уже такой товар в корзине
         for row in range(self.cart_table.rowCount()):
             if self.cart_table.item(row, 4).text() == str(product_id): # Сравниваем ID
@@ -716,11 +718,11 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Успех", f"Товар '{name}' добавлен в корзину!")
 
     def remove_from_cart(self):
-        # Получаем номер выделенной строки
         row = self.cart_table.currentRow()
         if row >= 0:
-            self.cart_table.removeRow(row) # Удаляем строку
-            self.update_total() # Обновляем сумму (если удалили всё, станет 0)
+            del self.cart[row] # Удаляем из списка
+            self.cart_table.removeRow(row) # Удаляем из таблицы
+            self.update_total()
 
     def change_quantity(self):
         row = self.cart_table.currentRow()
@@ -753,33 +755,45 @@ class MainWindow(QMainWindow):
             self.update_total()
 
     def checkout(self):
-        if self.cart_table.rowCount() == 0:
+        if len(self.cart) == 0:
             QMessageBox.warning(self, "Ошибка", "Корзина пуста")
             return
-        
-        # Сохраняем заказ в БД 
+
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
         try:
-            conn = self.db.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("INSERT INTO orders (order_date, user_id) VALUES (CURRENT_DATE, 1) RETURNING order_id")
+            # 1. Сохраняем заказ (используем CURRENT_DATE для даты)
+            cursor.execute(
+                "INSERT INTO orders (order_date, user_id) VALUES (CURRENT_DATE, %s) RETURNING order_id",
+                (self.user_id,)
+            )
             order_id = cursor.fetchone()[0]
-            
-            for row in range(self.cart_table.rowCount()):
-                name = self.cart_table.item(row, 0).text()
-                qty = int(self.cart_table.item(row, 1).text())
-                price = float(self.cart_table.item(row, 2).text())
-                cursor.execute("INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (%s, (SELECT id FROM products WHERE name = %s LIMIT 1), %s, %s)", (order_id, name, qty, price))
-            
+
+            # 2. Сохраняем состав заказа
+            for item in self.cart:
+                cursor.execute(
+                    "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (%s, %s, %s, %s)",
+                    (order_id, item["id"], item["qty"], item["price"])
+                )
+
+            # 3. Подтверждаем изменения
             conn.commit()
-            cursor.close()
-            self.db.release_connection(conn)
+            QMessageBox.information(self, "Успех", "Заказ успешно оформлен!")
             
-            QMessageBox.information(self, "Успех", "Заказ оформлен!")
-            self.cart_table.setRowCount(0)
-            self.switch_page(0)
-            self.load_products()
+            # Очищаем корзину
+            self.cart = []
+            self.cart_table.setRowCount(0) 
+            self.update_total() # Обновляем сумму 
+            self.load_products() # Обновляем каталог
+
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Ошибка оформления: {e}")        
+            # 4. Откатываем при ошибке
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка при сохранении: {e}")
+        finally:
+            cursor.close()
+
+        self.db.release_connection(conn)
 
     def go_back(self):
         # Всегда возвращаемся в каталог (индекс 0)
