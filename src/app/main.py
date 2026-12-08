@@ -602,6 +602,7 @@ class EditOrderDialog(QDialog):
         self.resize(400, 300)
         self.setup_ui()
         self.load_order_data()
+        self.load_items()
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
@@ -611,6 +612,22 @@ class EditOrderDialog(QDialog):
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         layout.addWidget(self.date_edit)
+
+        self.save_date_btn = QPushButton("Сохранить дату")
+        self.save_date_btn.clicked.connect(self.save_date)
+        layout.addWidget(self.save_date_btn)
+
+        # Таблица состава заказа
+        layout.addWidget(QLabel("Состав заказа:"))
+        self.items_table = QTableWidget()
+        self.items_table.setColumnCount(4)
+        self.items_table.setHorizontalHeaderLabels(["Товар", "Кол-во", "Сумма", "ID"])
+        self.items_table.setColumnHidden(3, True)
+        layout.addWidget(self.items_table)
+        
+        self.delete_item_btn = QPushButton("Удалить позицию")
+        self.delete_item_btn.clicked.connect(self.remove_item)
+        layout.addWidget(self.delete_item_btn)
         
         # Клиент
         layout.addWidget(QLabel("Клиент:"))
@@ -642,6 +659,43 @@ class EditOrderDialog(QDialog):
         
         layout.addLayout(btn_layout)
 
+    def load_items(self):
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT oi.order_item_id, p.name, oi.quantity, (oi.quantity * oi.price) AS total
+            FROM order_items oi
+            LEFT JOIN products p ON oi.product_id = p.id
+            WHERE oi.order_id = %s
+        """, (self.order_id,))
+        items = cursor.fetchall()
+        cursor.close()
+        self.db.release_connection(conn)
+        
+        self.items_table.setRowCount(len(items))
+        for row, item in enumerate(items):
+            self.items_table.setItem(row, 0, QTableWidgetItem(item[1] or "Товар удален"))
+            self.items_table.setItem(row, 1, QTableWidgetItem(str(item[2])))
+            self.items_table.setItem(row, 2, QTableWidgetItem(str(item[3])))
+            # Скрытый ID позиции
+            self.items_table.setItem(row, 3, QTableWidgetItem(str(item[0])))
+        self.items_table.setColumnHidden(3, True)
+
+    def save_date(self):
+        new_date = self.date_edit.date().toString("yyyy-MM-dd")
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("UPDATE orders SET order_date = %s WHERE order_id = %s", (new_date, self.order_id))
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Дата обновлена!")
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка: {e}")
+        finally:
+            cursor.close()
+            self.db.release_connection(conn)
+
     def load_order_data(self):
         conn = self.db.get_connection()
         cursor = conn.cursor()
@@ -660,6 +714,32 @@ class EditOrderDialog(QDialog):
             status_index = self.status_combo.findText(order[2] if order[2] else "Новый")
             if status_index >= 0:
                 self.status_combo.setCurrentIndex(status_index)
+
+    def remove_item(self):
+        row = self.items_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "Ошибка", "Выберите позицию")
+            return
+        item = self.items_table.item(row, 3) 
+        if not item:
+            QMessageBox.warning(self, "Ошибка", "Не удалось получить ID позиции")
+            return
+            
+        item_id = int(self.items_table.item(row, 3).text()) # Берем из скрытой колонки
+        
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("DELETE FROM order_items WHERE order_item_id = %s", (item_id,))
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Позиция удалена!")
+            self.load_items() # Обновляем таблицу
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка: {e}")
+        finally:
+            cursor.close()
+            self.db.release_connection(conn)
 
     def save_order(self):
         date = self.date_edit.date().toString("yyyy-MM-dd")
