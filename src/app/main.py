@@ -590,6 +590,17 @@ class MainWindow(QMainWindow):
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page) # Индекс 1
 
+        # Таблица состава заказа
+        self.details_table = QTableWidget()
+        self.details_table.setColumnCount(4)
+        self.details_table.setHorizontalHeaderLabels(["Товар", "Кол-во", "Цена", "Сумма"])
+        orders_layout.addWidget(self.details_table)
+        
+        # Итоговая сумма
+        self.orders_total_label = QLabel("Итого: 0 ₽")
+        self.orders_total_label.setStyleSheet("font-size: 16px; font-weight: bold;") # <--- ЗДЕСЬ
+        orders_layout.addWidget(self.orders_total_label)
+
         # Страница 2: Карточка товара 
         self.product_page = QWidget()
         product_layout = QVBoxLayout()
@@ -707,7 +718,8 @@ class MainWindow(QMainWindow):
 
     def on_order_click(self, row, column):
         order_id = int(self.orders_table.item(row, 4).text()) # Берем ID из 5-й колонки
-        QMessageBox.information(self, "Заказ", f"Открыт заказ (ID {order_id})")
+        self.load_order_details(order_id)
+        self.load_total(order_id)
 
     def logout(self):
         reply = QMessageBox.question(
@@ -742,12 +754,49 @@ class MainWindow(QMainWindow):
         self.orders_table.setRowCount(len(orders))
         for row, order in enumerate(orders):
             self.orders_table.setItem(row, 0, QTableWidgetItem(str(order[1]))) # Дата
-            # Если full_name пустой, пишем "Неизвестно"
-            fio = order[2] if order[2] else "Неизвестно"
-            self.orders_table.setItem(row, 1, QTableWidgetItem(fio)) # ФИО
+            self.orders_table.setItem(row, 1, QTableWidgetItem(order[2] or "Неизвестно")) # ФИО
             self.orders_table.setItem(row, 2, QTableWidgetItem(str(order[3]))) # Сумма
             self.orders_table.setItem(row, 3, QTableWidgetItem("Новый")) # Статус
             self.orders_table.setItem(row, 4, QTableWidgetItem(str(order[0]))) # ID (скрытая)
+
+    def load_order_details(self, order_id):
+        if not order_id:
+            return
+            
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT COALESCE(p.name, 'Товар удален') AS name, 
+                   oi.quantity, oi.price, 
+                   (oi.quantity * oi.price) AS total
+            FROM order_items oi
+            LEFT JOIN products p ON oi.product_id = p.id
+            WHERE oi.order_id = %s
+        """, (order_id,))
+        items = cursor.fetchall()
+        cursor.close()
+        self.db.release_connection(conn)
+        
+        self.details_table.setRowCount(len(items))
+        for row, item in enumerate(items):
+            self.details_table.setItem(row, 0, QTableWidgetItem(item[0]))
+            self.details_table.setItem(row, 1, QTableWidgetItem(str(item[1])))
+            self.details_table.setItem(row, 2, QTableWidgetItem(str(item[2])))
+            self.details_table.setItem(row, 3, QTableWidgetItem(str(item[3])))
+
+    def load_total(self, order_id):
+        if not order_id:
+            return
+            
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT COALESCE(SUM(quantity * price), 0) FROM order_items WHERE order_id = %s", (order_id,))
+        total = cursor.fetchone()[0]
+        print(f"DEBUG: Найдено total = {total}")
+        cursor.close()
+        self.db.release_connection(conn)
+        
+        self.orders_total_label.setText(f"Итого: {total} ₽")
 
     def open_product_dialog(self, product):
         dialog = ProductDialog(product, self)
