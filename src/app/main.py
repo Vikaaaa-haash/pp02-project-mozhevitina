@@ -563,6 +563,19 @@ class MainWindow(QMainWindow):
         self.cart_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         cart_layout.addWidget(self.cart_table)
 
+        # Поле для изменения количества
+        qty_layout = QHBoxLayout()
+        qty_layout.addWidget(QLabel("Новое количество:"))
+        self.change_qty_spin = QSpinBox()
+        self.change_qty_spin.setMinimum(1)
+        qty_layout.addWidget(self.change_qty_spin)
+        
+        self.btn_change_qty = QPushButton("Изменить")
+        self.btn_change_qty.clicked.connect(self.change_quantity)
+        qty_layout.addWidget(self.btn_change_qty)
+        
+        cart_layout.addLayout(qty_layout)
+
         # Надпись для Итого
         self.total_label = QLabel("Итого: 0 ₽")
         self.total_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #333; margin-top: 10px;")
@@ -708,6 +721,21 @@ class MainWindow(QMainWindow):
         if row >= 0:
             self.cart_table.removeRow(row) # Удаляем строку
             self.update_total() # Обновляем сумму (если удалили всё, станет 0)
+
+    def change_quantity(self):
+        row = self.cart_table.currentRow()
+        if row >= 0:
+            new_qty = self.change_qty_spin.value()
+            price = float(self.cart_table.item(row, 2).text())
+            
+            # Обновляем количество и сумму в таблице
+            self.cart_table.setItem(row, 1, QTableWidgetItem(str(new_qty)))
+            self.cart_table.setItem(row, 3, QTableWidgetItem(str(new_qty * price)))
+            
+            # Обновляем данные в списке self.cart 
+            self.cart[row]["qty"] = new_qty
+            
+            self.update_total()
 
     def update_total(self):
         total = 0
