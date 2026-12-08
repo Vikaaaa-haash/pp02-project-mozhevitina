@@ -352,23 +352,20 @@ class ProductDialog(QDialog):
         conn = self.parent().db.get_connection()
         cursor = conn.cursor()
         try:
-            # Удаляем остатки со склада
-            cursor.execute("DELETE FROM stock_items WHERE product_id = %s", (self.product[0],))
-            # Удаляем сам товар
+            # Пытаемся удалить товар
             cursor.execute("DELETE FROM products WHERE id = %s", (self.product[0],))
-            
             conn.commit()
             QMessageBox.information(self, "Успех", "Товар удалён!")
             self.parent().load_products()
             self.accept()
             
         except psycopg2.errors.ForeignKeyViolation:
+            # Ловим ошибку связанных данных
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", "Товар нельзя удалить: он есть в заказах")
         except Exception as e:
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", f"Ошибка при удалении: {e}")
-
         finally:
             cursor.close()
             self.parent().db.release_connection(conn)
