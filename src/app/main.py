@@ -1132,10 +1132,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ошибка", "Выберите заказ")
             return
         
-        order_id = int(self.orders_table.item(row, 4).text()) # Берем ID из 5-й колонки
-        
+        order_id = int(self.orders_table.item(row, 4).text())
         dialog = EditOrderDialog(self.db, order_id, self)
-        dialog.exec()
+        if dialog.exec() == QDialog.Accepted:
+            self.load_orders() # <--- Обновляем список
 
     def delete_order(self):
         row = self.orders_table.currentRow()
@@ -1176,8 +1176,8 @@ class MainWindow(QMainWindow):
 
     def open_add_order(self):
         dialog = AddOrderDialog(self.db, self)
-        if dialog.exec():
-            self.load_orders() # Обновляем список после добавления
+        if dialog.exec() == QDialog.Accepted:
+            self.load_orders() 
 
     def load_order_details(self, order_id):
         if not order_id:
