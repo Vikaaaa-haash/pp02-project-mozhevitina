@@ -8,7 +8,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), 'src', 'logic'))
 import logging
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, 
-    QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QPushButton, QMessageBox, QComboBox, QLineEdit
+    QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QPushButton, QMessageBox, QComboBox, QLineEdit, QAbstractItemView
 )
 from PySide6.QtWidgets import QDialog, QSpinBox, QTableWidget, QTableWidgetItem, QHeaderView
 from PySide6.QtWidgets import QStackedWidget
@@ -486,9 +486,9 @@ class MainWindow(QMainWindow):
         
         # Привязка кнопок к действиям
         self.order_button.clicked.connect(lambda: self.switch_page(3))
-        self.manager_button.clicked.connect(lambda: self.switch_page(1)) # Заказы -> Страница заказов
+        self.manager_button.clicked.connect(lambda: [self.load_orders(), self.stacked_widget.setCurrentIndex(1)])
         self.admin_button.clicked.connect(lambda: self.switch_page(1))   # Админ-панель -> Туда же
-
+        
         for btn in [self.order_button, self.manager_button, self.admin_button]:
             btn.setStyleSheet("""
                 QPushButton {
@@ -581,8 +581,11 @@ class MainWindow(QMainWindow):
         self.orders_page = QWidget()
         orders_layout = QVBoxLayout()
         self.orders_table = QTableWidget()
-        self.orders_table.setColumnCount(4)
-        self.orders_table.setHorizontalHeaderLabels(["Номер", "Дата", "Клиент", "Сумма"])
+        self.orders_table.setColumnCount(5)
+        self.orders_table.setHorizontalHeaderLabels(["Дата", "ФИО клиента", "Сумма", "Статус", "ID"])
+        self.orders_table.setColumnHidden(4, True)
+        self.orders_table.setSelectionBehavior(QAbstractItemView.SelectRows) # Выделение строки
+        self.orders_table.cellClicked.connect(self.on_order_click) # Клик по заказу
         orders_layout.addWidget(self.orders_table)
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page) # Индекс 1
@@ -702,6 +705,10 @@ class MainWindow(QMainWindow):
             
         self.catalog_layout.addStretch()
 
+    def on_order_click(self, row, column):
+        order_id = int(self.orders_table.item(row, 4).text()) # Берем ID из 5-й колонки
+        QMessageBox.information(self, "Заказ", f"Открыт заказ (ID {order_id})")
+
     def logout(self):
         reply = QMessageBox.question(
             self, "Выход", "Вы уверены, что хотите выйти?",
@@ -715,21 +722,32 @@ class MainWindow(QMainWindow):
             self.close()
 
     def load_orders(self):
-        try:
-            conn = self.db.get_connection()
-            cursor = conn.cursor()
-            cursor.execute("SELECT order_id, order_date, user_id, order_id FROM orders")
-            orders = cursor.fetchall()
-            self.orders_table.setRowCount(len(orders))
-            for row, order in enumerate(orders):
-                self.orders_table.setItem(row, 0, QTableWidgetItem(str(order[0])))
-                self.orders_table.setItem(row, 1, QTableWidgetItem(str(order[1])))
-                self.orders_table.setItem(row, 2, QTableWidgetItem(str(order[2])))
-                self.orders_table.setItem(row, 3, QTableWidgetItem(str(order[3])))
-            cursor.close()
-            self.db.release_connection(conn)
-        except Exception as e:
-            print(f"Ошибка загрузки заказов: {e}")
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        
+        cursor.execute("""
+            SELECT o.order_id, o.order_date, 
+                   CONCAT_WS(' ', u.last_name, u.first_name, u.middle_name) AS full_name,
+                   COALESCE(SUM(oi.quantity * oi.price), 0) AS total
+            FROM orders o
+            LEFT JOIN users u ON o.user_id = u.id
+            LEFT JOIN order_items oi ON o.order_id = oi.order_id
+            GROUP BY o.order_id, u.last_name, u.first_name, u.middle_name
+            ORDER BY o.order_date DESC
+        """)
+        orders = cursor.fetchall()
+        cursor.close()
+        self.db.release_connection(conn)
+        
+        self.orders_table.setRowCount(len(orders))
+        for row, order in enumerate(orders):
+            self.orders_table.setItem(row, 0, QTableWidgetItem(str(order[1]))) # Дата
+            # Если full_name пустой, пишем "Неизвестно"
+            fio = order[2] if order[2] else "Неизвестно"
+            self.orders_table.setItem(row, 1, QTableWidgetItem(fio)) # ФИО
+            self.orders_table.setItem(row, 2, QTableWidgetItem(str(order[3]))) # Сумма
+            self.orders_table.setItem(row, 3, QTableWidgetItem("Новый")) # Статус
+            self.orders_table.setItem(row, 4, QTableWidgetItem(str(order[0]))) # ID (скрытая)
 
     def open_product_dialog(self, product):
         dialog = ProductDialog(product, self)
