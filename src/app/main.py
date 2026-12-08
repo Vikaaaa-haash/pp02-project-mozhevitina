@@ -693,6 +693,7 @@ class MainWindow(QMainWindow):
         self.load_products() 
         
     def add_to_cart(self, name, quantity, price, product_id):
+        print(f"DEBUG: Добавляем товар {name}, ID={product_id}")
         self.cart.append({"name": name, "qty": quantity, "price": price, "id": product_id})
         # Проверяем, есть ли уже такой товар в корзине
         for row in range(self.cart_table.rowCount()):
@@ -762,38 +763,66 @@ class MainWindow(QMainWindow):
         conn = self.db.get_connection()
         cursor = conn.cursor()
         try:
-            # 1. Сохраняем заказ (используем CURRENT_DATE для даты)
+            # --- 1. ПРОВЕРКА ОСТАТКОВ (перед заказом) ---
+            for item in self.cart:
+                product_id = item["id"]
+                qty = item["qty"]
+                print(f"DEBUG: Обновляем товар ID={product_id}, Количество={qty}") 
+                
+                # Суммируем остатки по всем размерам (stock_items)
+                cursor.execute("SELECT COALESCE(SUM(quantity), 0) FROM stock_items WHERE product_id = %s", (product_id,))
+                stock = cursor.fetchone()[0]
+                
+                if stock < qty:
+                    QMessageBox.critical(self, "Ошибка", f"Недостаточно товара (ID {product_id}) на складе. В наличии: {stock}")
+                    return
+
+            # --- 2. СОХРАНЕНИЕ ЗАКАЗА ---
             cursor.execute(
                 "INSERT INTO orders (order_date, user_id) VALUES (CURRENT_DATE, %s) RETURNING order_id",
                 (self.user_id,)
             )
             order_id = cursor.fetchone()[0]
 
-            # 2. Сохраняем состав заказа
+            # --- 3. СОХРАНЕНИЕ СОСТАВА И ОБНОВЛЕНИЕ ОСТАТКОВ (в цикле) ---
             for item in self.cart:
+                product_id = item["id"]
+                qty = item["qty"]
+                price = item["price"]
+                
+                # Сохраняем состав заказа
                 cursor.execute(
                     "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (%s, %s, %s, %s)",
-                    (order_id, item["id"], item["qty"], item["price"])
+                    (order_id, product_id, qty, price)
                 )
+                
+                # Уменьшаем остатки на складе
+                cursor.execute(
+                    "UPDATE stock_items SET quantity = quantity - %s WHERE product_id = %s",
+                    (qty, product_id)
+                )
+                
+                # Проверяем, что запись обновилась
+                if cursor.rowcount == 0:
+                    raise Exception(f"Нет остатков для товара (ID {product_id})")
 
-            # 3. Подтверждаем изменения
+            # --- 4. ПОДТВЕРЖДАЕМ ИЗМЕНЕНИЯ ---
             conn.commit()
             QMessageBox.information(self, "Успех", "Заказ успешно оформлен!")
-            
-            # Очищаем корзину
+
+            # Очищаем корзину и обновляем каталог
             self.cart = []
-            self.cart_table.setRowCount(0) 
-            self.update_total() # Обновляем сумму 
-            self.load_products() # Обновляем каталог
+            self.cart_table.setRowCount(0)
+            self.update_total()
+            self.load_products() # Обновляем каталог, чтобы увидеть новые остатки
 
         except Exception as e:
-            # 4. Откатываем при ошибке
+            # --- 5. ОТКАТЫВАЕМ ПРИ ОШИБКЕ ---
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", f"Ошибка при сохранении: {e}")
         finally:
             cursor.close()
-
-        self.db.release_connection(conn)
+            self.db.release_connection(conn)
 
     def go_back(self):
         # Всегда возвращаемся в каталог (индекс 0)
