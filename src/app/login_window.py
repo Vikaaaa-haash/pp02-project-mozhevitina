@@ -104,7 +104,7 @@ class LoginWindow(QWidget):
             QMessageBox.information(self, "Успех", f"Добро пожаловать, {self.full_name}!")
             
             from main import MainWindow
-            self.main_window = MainWindow(role_id=self.role_id, full_name=self.full_name)
+            self.main_window = MainWindow(role_id=self.role_id, full_name=self.full_name, user_id=self.user_id)
             self.main_window.show()
             self.close()
 
