@@ -648,10 +648,12 @@ class MainWindow(QMainWindow):
         self.load_orders() # Загружаем заказы в таблицу
 
     def setup_role_interface(self):
+        # По умолчанию скрываем все кнопки (Гость)
         self.order_button.hide()
         self.manager_button.hide()
         self.admin_button.hide()
         
+        # Показываем кнопки по роли
         if self.role_id == "Клиент":
             self.order_button.show()
         elif self.role_id == "Менеджер":
