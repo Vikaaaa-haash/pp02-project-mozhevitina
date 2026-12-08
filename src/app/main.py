@@ -428,43 +428,71 @@ class AddOrderDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.setWindowTitle("Добавить заказ")
-        self.resize(400, 250)
+        self.resize(600, 500)
+        self.order_id = None # ID созданного заказа
         self.setup_ui()
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
         
-        # Выбор клиента
+        # 1. Выбор клиента и статуса 
         layout.addWidget(QLabel("Клиент:"))
         self.client_combo = QComboBox()
         conn = self.db.get_connection()
         cursor = conn.cursor()
         cursor.execute("SELECT id, last_name || ' ' || first_name FROM users WHERE role = 'Клиент'")
         for user in cursor.fetchall():
-            self.client_combo.addItem(user[1], user[0]) # (ФИО, ID)
+            self.client_combo.addItem(user[1], user[0])
         cursor.close()
         self.db.release_connection(conn)
         layout.addWidget(self.client_combo)
-        
-        # Выбор статуса
+
         layout.addWidget(QLabel("Статус:"))
         self.status_combo = QComboBox()
         self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
         layout.addWidget(self.status_combo)
-        
-        # Кнопки
-        btn_layout = QHBoxLayout()
-        self.save_btn = QPushButton("Сохранить")
-        self.save_btn.clicked.connect(self.save_order)
-        btn_layout.addWidget(self.save_btn)
-        
-        self.cancel_btn = QPushButton("Отмена")
-        self.cancel_btn.clicked.connect(self.reject)
-        btn_layout.addWidget(self.cancel_btn)
-        
-        layout.addLayout(btn_layout)
 
-    def save_order(self):
+        self.btn_create = QPushButton("Создать заказ")
+        self.btn_create.clicked.connect(self.create_order)
+        layout.addWidget(self.btn_create)
+
+        # 2. Поиск товара
+        layout.addWidget(QLabel("Поиск товара:"))
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Введите название...")
+        self.search_input.textChanged.connect(self.search_products)
+        layout.addWidget(self.search_input)
+
+        # 3. Таблица найденных товаров
+        self.products_table = QTableWidget()
+        self.products_table.setColumnCount(3)
+        self.products_table.setHorizontalHeaderLabels(["Название", "Цена", "Остаток"])
+        self.products_table.cellClicked.connect(self.select_product)
+        layout.addWidget(self.products_table)
+
+        # Выбор размера (если у товара есть варианты)
+        layout.addWidget(QLabel("Размер:"))
+        self.size_combo = QComboBox()
+        self.size_combo.addItems(["Стандарт", "Размер 16", "Размер 17", "Размер 18"]) 
+        layout.addWidget(self.size_combo)
+
+        # 4. Выбор количества и кнопка добавления
+        layout.addWidget(QLabel("Количество:"))
+        self.qty_spin = QSpinBox()
+        self.qty_spin.setMinimum(1)
+        self.qty_spin.setMaximum(1)
+        layout.addWidget(self.qty_spin)
+
+        self.btn_add_item = QPushButton("Добавить в заказ")
+        self.btn_add_item.clicked.connect(self.add_item_to_order)
+        layout.addWidget(self.btn_add_item)
+
+        # Кнопка "Закрыть"
+        self.btn_close = QPushButton("Закрыть")
+        self.btn_close.clicked.connect(self.accept)
+        layout.addWidget(self.btn_close)
+
+    def create_order(self):
         user_id = self.client_combo.currentData()
         status = self.status_combo.currentText()
         
@@ -475,9 +503,88 @@ class AddOrderDialog(QDialog):
                 "INSERT INTO orders (order_date, user_id, status) VALUES (CURRENT_DATE, %s, %s) RETURNING order_id",
                 (user_id, status)
             )
+            self.order_id = cursor.fetchone()[0]
             conn.commit()
-            QMessageBox.information(self, "Успех", "Заказ добавлен!")
-            self.accept()
+            QMessageBox.information(self, "Успех", f"Заказ №{self.order_id} создан! Теперь добавьте товары.")
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка: {e}")
+        finally:
+            cursor.close()
+            self.db.release_connection(conn)
+
+    def search_products(self):
+        search = self.search_input.text().strip()
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT p.id, p.name, p.price, 
+                   COALESCE((SELECT SUM(quantity) FROM stock_items WHERE product_id = p.id), 0)
+            FROM products p
+            WHERE p.name ILIKE %s
+        """, (f"%{search}%",))
+        products = cursor.fetchall()
+        cursor.close()
+        self.db.release_connection(conn)
+
+        self.products_table.setRowCount(len(products))
+        for row, p in enumerate(products):
+            self.products_table.setItem(row, 0, QTableWidgetItem(p[1]))
+            self.products_table.setItem(row, 1, QTableWidgetItem(str(p[2])))
+            self.products_table.setItem(row, 2, QTableWidgetItem(str(p[3])))
+
+    def select_product(self, row, column):
+        name = self.products_table.item(row, 0).text()
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT p.id, p.price, 
+                   COALESCE((SELECT SUM(quantity) FROM stock_items WHERE product_id = p.id), 0)
+            FROM products p WHERE p.name = %s
+        """, (name,))
+        p = cursor.fetchone()
+        
+        if p:
+            self.selected_product_id = p[0]
+            self.selected_price = p[1]
+            self.qty_spin.setMaximum(int(p[2]) if p[2] > 0 else 1)
+            
+            # Загружаем размеры для этого товара 
+            self.size_combo.clear()
+            cursor.execute("""
+                SELECT DISTINCT v.name 
+                FROM stock_items s
+                JOIN product_variants v ON s.variant_id = v.variant_id
+                WHERE s.product_id = %s
+            """, (self.selected_product_id,))
+            variants = cursor.fetchall()
+            if variants:
+                for v in variants:
+                    self.size_combo.addItem(v[0])
+            else:
+                self.size_combo.addItem("16")
+                
+        cursor.close()
+        self.db.release_connection(conn)
+
+    def add_item_to_order(self):
+        if not self.order_id:
+            QMessageBox.warning(self, "Ошибка", "Сначала создайте заказ")
+            return
+        if not hasattr(self, 'selected_product_id'):
+            QMessageBox.warning(self, "Ошибка", "Выберите товар")
+            return
+
+        qty = self.qty_spin.value()
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES (%s, %s, %s, %s)",
+                (self.order_id, self.selected_product_id, qty, self.selected_price)
+            )
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Товар добавлен в заказ!")
         except Exception as e:
             conn.rollback()
             QMessageBox.critical(self, "Ошибка", f"Ошибка: {e}")
