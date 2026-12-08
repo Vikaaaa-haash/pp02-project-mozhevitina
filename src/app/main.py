@@ -422,6 +422,69 @@ class ProductDialog(QDialog):
     def get_data(self):
         return self.qty_spin.value()
 
+
+class AddOrderDialog(QDialog):
+    def __init__(self, db, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.setWindowTitle("Добавить заказ")
+        self.resize(400, 250)
+        self.setup_ui()
+
+    def setup_ui(self):
+        layout = QVBoxLayout(self)
+        
+        # Выбор клиента
+        layout.addWidget(QLabel("Клиент:"))
+        self.client_combo = QComboBox()
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, last_name || ' ' || first_name FROM users WHERE role = 'Клиент'")
+        for user in cursor.fetchall():
+            self.client_combo.addItem(user[1], user[0]) # (ФИО, ID)
+        cursor.close()
+        self.db.release_connection(conn)
+        layout.addWidget(self.client_combo)
+        
+        # Выбор статуса
+        layout.addWidget(QLabel("Статус:"))
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(["Новый", "В обработке", "Завершён"])
+        layout.addWidget(self.status_combo)
+        
+        # Кнопки
+        btn_layout = QHBoxLayout()
+        self.save_btn = QPushButton("Сохранить")
+        self.save_btn.clicked.connect(self.save_order)
+        btn_layout.addWidget(self.save_btn)
+        
+        self.cancel_btn = QPushButton("Отмена")
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(self.cancel_btn)
+        
+        layout.addLayout(btn_layout)
+
+    def save_order(self):
+        user_id = self.client_combo.currentData()
+        status = self.status_combo.currentText()
+        
+        conn = self.db.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "INSERT INTO orders (order_date, user_id, status) VALUES (CURRENT_DATE, %s, %s) RETURNING order_id",
+                (user_id, status)
+            )
+            conn.commit()
+            QMessageBox.information(self, "Успех", "Заказ добавлен!")
+            self.accept()
+        except Exception as e:
+            conn.rollback()
+            QMessageBox.critical(self, "Ошибка", f"Ошибка: {e}")
+        finally:
+            cursor.close()
+            self.db.release_connection(conn)
+
 class MainWindow(QMainWindow):
     def __init__(self, role_id=None, full_name=None, user_id=None):
         super().__init__()
@@ -589,6 +652,12 @@ class MainWindow(QMainWindow):
         orders_layout.addWidget(self.orders_table)
         self.orders_page.setLayout(orders_layout)
         self.stacked_widget.addWidget(self.orders_page) # Индекс 1
+
+
+        # Кнопка добавления заказа
+        self.add_order_btn = QPushButton("Добавить заказ")
+        self.add_order_btn.clicked.connect(self.open_add_order)
+        orders_layout.addWidget(self.add_order_btn)
 
         # Таблица состава заказа
         self.details_table = QTableWidget()
@@ -758,6 +827,11 @@ class MainWindow(QMainWindow):
             self.orders_table.setItem(row, 2, QTableWidgetItem(str(order[3]))) # Сумма
             self.orders_table.setItem(row, 3, QTableWidgetItem("Новый")) # Статус
             self.orders_table.setItem(row, 4, QTableWidgetItem(str(order[0]))) # ID (скрытая)
+
+    def open_add_order(self):
+        dialog = AddOrderDialog(self.db, self)
+        if dialog.exec():
+            self.load_orders() # Обновляем список после добавления
 
     def load_order_details(self, order_id):
         if not order_id:
